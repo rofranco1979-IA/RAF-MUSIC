@@ -1,0 +1,58 @@
+name: RAF MUSIC V1.0
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Preparar projeto Android
+        run: |
+          mkdir -p app/src/main/java/br/com/raf/music
+          echo "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }; dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }; rootProject.name = 'RAF Music'; include ':app'" > settings.gradle
+          cat > app/build.gradle <<'GRADLE'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android { namespace 'br.com.raf.music'; compileSdk 35
+            defaultConfig { applicationId 'br.com.raf.music'; minSdk 23; targetSdk 32; versionCode 1; versionName '1.0' }
+          }
+          GRADLE
+          cat > app/src/main/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="RAF MUSIC" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>
+          XML
+          cat > app/src/main/java/br/com/raf/music/MainActivity.java <<'JAVA'
+          package br.com.raf.music;
+          import android.app.Activity;
+          import android.os.Bundle;
+          import android.content.Intent;
+          import android.media.MediaPlayer;
+          import android.widget.*;
+          import android.graphics.Color;
+          public class MainActivity extends Activity {
+            MediaPlayer player; TextView status; Button toggle;
+            public void onCreate(Bundle b){super.onCreate(b); LinearLayout l=new LinearLayout(this); l.setOrientation(1); l.setPadding(32,48,32,32); l.setBackgroundColor(0xff101419); setContentView(l);
+            TextView title=new TextView(this); title.setText("RAF MUSIC"); title.setTextSize(34); title.setTextColor(0xff39e58c); l.addView(title);
+            status=new TextView(this); status.setText("V1.0 • Biblioteca local\nSelecione uma música do celular"); status.setTextColor(Color.WHITE); status.setTextSize(18); l.addView(status);
+            Button open=new Button(this); open.setText("Escolher música"); l.addView(open); open.setOnClickListener(v->{Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT); i.setType("audio/*"); i.addCategory(Intent.CATEGORY_OPENABLE); startActivityForResult(i,1);});
+            toggle=new Button(this); toggle.setText("Reproduzir / Pausar"); l.addView(toggle); toggle.setOnClickListener(v->{if(player!=null){if(player.isPlaying())player.pause();else player.start();}});
+            }
+            protected void onActivityResult(int r,int c,Intent d){super.onActivityResult(r,c,d);if(r==1&&c==RESULT_OK&&d!=null){try{if(player!=null)player.release(); player=MediaPlayer.create(this,d.getData());if(player==null)throw new Exception();player.start();status.setText("Reproduzindo música local");}catch(Exception e){status.setText("Não foi possível abrir o áudio");}}}
+            protected void onDestroy(){if(player!=null)player.release();super.onDestroy();}
+          }
+          JAVA
+      - name: Compilar
+        run: |
+          sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+          gradle :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk RAF-MUSIC-V1.0.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RAF-MUSIC-V1.0
+          path: RAF-MUSIC-V1.0.apk
