@@ -1,0 +1,247 @@
+name: RAF MUSIC V3.5
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Preparar projeto Android
+        run: |
+          mkdir -p app/src/main/java/br/com/raf/music
+          echo "pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }; dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }; rootProject.name = 'RAF Music'; include ':app'" > settings.gradle
+          cat > app/build.gradle <<'GRADLE'
+          plugins { id 'com.android.application' version '8.7.3' }
+          android { namespace 'br.com.raf.music'; compileSdk 35
+            buildToolsVersion "35.0.0"
+            signingConfigs {
+              debug {
+                storeFile file(System.getenv('RAF_KEYSTORE_PATH'))
+                storePassword System.getenv('RAF_KEYSTORE_PASSWORD')
+                keyAlias 'rafmusic'
+                keyPassword System.getenv('RAF_KEYSTORE_PASSWORD')
+              }
+            }
+            defaultConfig { applicationId 'br.com.raf.music'; minSdk 23; targetSdk 32; versionCode 12; versionName '3.5' }
+          }
+          GRADLE
+          mkdir -p app/src/main/res/drawable
+          cat > app/src/main/res/drawable/ic_raf_music.xml <<'ICON'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+            <path android:fillColor="#10221B" android:pathData="M22,0H86Q108,0 108,22V86Q108,108 86,108H22Q0,108 0,86V22Q0,0 22,0Z"/>
+            <path android:fillColor="#1B3A2C" android:pathData="M54,7A47,47 0,1 1,54 101A47,47 0,1 1,54 7Z"/>
+            <path android:strokeColor="#A8BEB3" android:strokeWidth="4" android:strokeLineCap="round" android:pathData="M74,35L91,15"/>
+            <path android:fillColor="#58FFA8" android:pathData="M91,11A4,4 0,1 1,91 19A4,4 0,1 1,91 11Z"/>
+            <path android:fillColor="#06110C" android:pathData="M13,55Q13,34 35,34H73Q95,34 95,55V77Q95,96 73,96H35Q13,96 13,77Z"/>
+            <path android:fillColor="#70847A" android:pathData="M12,50Q12,30 34,30H74Q96,30 96,50V76Q96,90 74,90H34Q12,90 12,76Z"/>
+            <path android:fillColor="#243A30" android:strokeColor="#50E997" android:strokeWidth="2" android:pathData="M16,51Q16,34 35,34H73Q92,34 92,51V74Q92,86 73,86H35Q16,86 16,74Z"/>
+            <path android:fillColor="#14201B" android:pathData="M20,54Q20,39 36,39H72Q88,39 88,54V72Q88,82 72,82H36Q20,82 20,72Z"/>
+            <path android:fillColor="#40594A" android:pathData="M25,45Q32,39 42,39H72Q82,39 85,45Z"/>
+            <path android:strokeColor="#4EEA91" android:strokeWidth="3" android:strokeLineCap="round" android:pathData="M27,54V66M33,49V71M39,54V66M45,51V69"/>
+            <path android:fillColor="#07120C" android:strokeColor="#61F4A2" android:strokeWidth="2" android:pathData="M68,47A15,15 0,1 1,68 77A15,15 0,1 1,68 47Z"/>
+            <path android:fillColor="#E6FFF0" android:pathData="M64,54L75,62L64,70Z"/>
+            <path android:strokeColor="#B4C9BD" android:strokeWidth="1.6" android:strokeLineCap="round" android:pathData="M32,80H48"/>
+          </vector>
+          ICON
+          cat > app/src/main/AndroidManifest.xml <<'XML'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.WAKE_LOCK"/><uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/><uses-permission android:name="android.permission.FOREGROUND_SERVICE"/><application android:icon="@drawable/ic_raf_music" android:roundIcon="@drawable/ic_raf_music" android:label="RAF MUSIC" android:theme="@android:style/Theme.Material.NoActionBar" android:allowBackup="false"><service android:name=".PlaybackService" android:exported="false" android:foregroundServiceType="mediaPlayback"/><activity android:name=".MainActivity" android:launchMode="singleTop" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity></application></manifest>
+          XML
+          cat > app/src/main/java/br/com/raf/music/MainActivity.java <<'JAVA'
+          package br.com.raf.music;
+          import android.app.*;import android.os.*;import android.content.*;import android.net.Uri;import android.graphics.Color;import android.graphics.Typeface;import android.graphics.drawable.GradientDrawable;import android.view.*;import android.view.inputmethod.EditorInfo;import android.widget.*;import android.media.MediaPlayer;import org.json.*;import java.util.*;import java.net.*;
+          public class MainActivity extends Activity {
+           int bg=0xff101419,green=0xff39e58c,white=0xffeeeeee; LinearLayout root,body,results; boolean youtube=false; EditText search; TextView now,artist,play,modeButton; boolean selectedFromFavorites=false; SeekBar seek;  Handler h=new Handler(); ArrayList<JSONObject> queue=new ArrayList<>(); JSONObject current; int index=-1,request=0; String base="https://api.audius.co/v1"; boolean seeking=false; java.util.concurrent.ExecutorService images=java.util.concurrent.Executors.newFixedThreadPool(3); boolean shuffle=false;
+           int d(int n){return (int)(n*getResources().getDisplayMetrics().density+.5f);} LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(1);return l;} LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setGravity(Gravity.CENTER_VERTICAL);return l;} void pad(View v,int n){v.setPadding(d(n),d(n),d(n),d(n));} void rounded(View v,int c){GradientDrawable g=new GradientDrawable();g.setColor(c);g.setCornerRadius(d(12));v.setBackground(g);} TextView txt(String s,int size,int c){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(c);return t;} TextView action(String s,Runnable r){TextView t=txt(s,16,white);pad(t,10);t.setGravity(Gravity.CENTER);t.setOnClickListener(v->r.run());return t;} void weight(LinearLayout l,View v){l.addView(v,new LinearLayout.LayoutParams(0,-2,1));} void heading(String s){TextView t=txt(s,23,white);t.setTypeface(null,Typeface.BOLD);pad(t,8);body.addView(t);} void clear(){request++;body.removeAllViews();}
+           public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);root=col();root.setBackgroundColor(bg);pad(root,12);setContentView(root);LinearLayout top=row();TextView logo=txt("♫  RAF MUSIC",28,green);logo.setTypeface(null,Typeface.BOLD);weight(top,logo);top.addView(action("⚙",()->settings()));root.addView(top);search=new EditText(this);search.setSingleLine(true);search.setTextColor(white);search.setHintTextColor(0xffaaaaaa);search.setHint("Pesquisar músicas e artistas");search.setTextSize(17);search.setImeOptions(EditorInfo.IME_ACTION_SEARCH);rounded(search,0xff252b31);pad(search,12);root.addView(search);search.setOnEditorActionListener((v,a,e)->{findSelected(search.getText().toString());return true;});ScrollView scroll=new ScrollView(this);body=col();scroll.addView(body);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));LinearLayout mini=col();rounded(mini,0xff283c33);pad(mini,8);LinearLayout controls=row();LinearLayout labels=col();now=txt("Nenhuma música",17,white);artist=txt("Escolha uma faixa",13,0xffcccccc);labels.addView(now);labels.addView(artist);weight(controls,labels);controls.addView(action("◀",()->step(-1)));play=action("▶",()->toggle());controls.addView(play);controls.addView(action("▶▶",()->step(1)));controls.addView(action("♡",()->save("favoritas")));mini.addView(controls);modeButton=action("♡ Geral",()->switchMode());mini.addView(modeButton);updateMode();seek=new SeekBar(this);seek.setMax(1000);mini.addView(seek);seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar s,int p,boolean user){if(user){PlaybackService service=PlaybackService.instance;if(service!=null)service.seek(p);}}public void onStartTrackingTouch(SeekBar s){seeking=true;}public void onStopTrackingTouch(SeekBar s){seeking=false;}});root.addView(mini);LinearLayout nav=row();weight(nav,action("⌂\nInício",()->home()));weight(nav,action("⌕\nBuscar",()->{search.requestFocus();((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(search,0);}));weight(nav,action("♫\nBiblioteca",()->library()));weight(nav,action("▣\nMotorista",()->driver()));root.addView(nav);home();h.postDelayed(new Runnable(){public void run(){syncPlayer();h.postDelayed(this,500);}},500);}
+           void home(){clear();heading("Descubra músicas · Audius");LinearLayout hits=row();weight(hits,action("🔥 Hits da semana",()->find("")));weight(hits,action("Novidades",()->find("@latest")));body.addView(hits);body.addView(action("📻 Rádios ao vivo",()->radioMenu()));heading("Estilos musicais");String[] names={"Sertanejo","Rock","Anos 80 e 90","MPB","Gospel","Eletrônica"};String[] queries={"sertanejo","rock","80s 90s","MPB","gospel","electronic"};int[] colors={0xff75502f,0xff923b46,0xff624a99,0xff28694e,0xff33618d,0xff8d456c};for(int i=0;i<6;i+=2){LinearLayout r=row();for(int j=i;j<i+2;j++){final String q=queries[j];TextView t=action(names[j],()->findSelected(q));t.setTypeface(null,Typeface.BOLD);rounded(t,colors[j]);LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(0,d(75),1);p.setMargins(d(4),d(4),d(4),d(4));r.addView(t,p);}body.addView(r);}heading("Sua biblioteca");LinearLayout r=row();weight(r,action("♡\nFavoritas",()->saved("favoritas")));weight(r,action("♫\nPlaylists",()->saved("playlist")));weight(r,action("◷\nRecentes",()->saved("recentes")));body.addView(r);body.addView(action("Abrir música do celular",()->openLocal()));body.addView(action("Explorar músicas online",()->findSelected("")));}
+           void library(){clear();heading("Sua biblioteca");body.addView(action("Favoritas",()->saved("favoritas")));body.addView(action("Minha playlist",()->saved("playlist")));body.addView(action("Recentes",()->saved("recentes")));body.addView(action("Alternar reprodução aleatória",()->{shuffle=!shuffle;PlaybackService s=PlaybackService.instance;if(s!=null)s.shuffle=shuffle;Toast.makeText(this,shuffle?"Aleatória ligada":"Aleatória desligada",0).show();}));body.addView(action("Adicionar faixa atual à playlist",()->save("playlist")));body.addView(action("Abrir música do celular",()->openLocal()));} void driver(){clear();heading("Modo motorista");for(String s:new String[]{"Anterior","Reproduzir / Pausar","Próxima"}){TextView t=action(s,()->{if(s.equals("Anterior"))step(-1);else if(s.equals("Próxima"))step(1);else toggle();});t.setTextSize(28);body.addView(t,new LinearLayout.LayoutParams(-1,d(90)));}}
+           void findSelected(String q){find(q);} void find(String q){clear();heading(q.isEmpty()?"Hits da semana":q.equals("@latest")?"Lançamentos":"Resultados: "+q);TextView status=txt("Consultando Audius…",16,white);body.addView(status);int token=request;new Thread(()->{try{String endpoint=q.isEmpty()?"/tracks/trending?limit=50&time=week":q.equals("@latest")?"/tracks/latest?limit=50":"/tracks/search?limit=50&query="+URLEncoder.encode(q,"UTF-8");HttpURLConnection c=(HttpURLConnection)new URL(base+endpoint).openConnection();c.setConnectTimeout(12000);c.setReadTimeout(12000);c.setRequestProperty("Accept","application/json");String raw;try(Scanner sc=new Scanner(c.getInputStream(),"UTF-8")){raw=sc.useDelimiter("\\A").hasNext()?sc.next():"";}finally{c.disconnect();}JSONArray a=new JSONObject(raw).getJSONArray("data");ArrayList<JSONObject> found=new ArrayList<>();for(int i=0;i<a.length();i++){JSONObject t=a.getJSONObject(i);if(t.optBoolean("is_stream_gated")||t.optBoolean("is_purchaseable")|| (t.has("stream_conditions")&&!t.isNull("stream_conditions"))||t.optString("id").isEmpty())continue;JSONObject x=new JSONObject();x.put("title",t.optString("title"));JSONObject art=t.optJSONObject("artwork");if(art!=null)x.put("art",art.optString("150x150",art.optString("480x480")));JSONObject u=t.optJSONObject("user");x.put("artist",u==null?"Audius":u.optString("name","Audius"));x.put("url",base+"/tracks/"+Uri.encode(t.optString("id"))+"/stream");found.add(x);}runOnUiThread(()->{if(token!=request)return;body.removeView(status);showTracks(found);});}catch(Exception e){runOnUiThread(()->{if(token==request)status.setText("Não foi possível consultar o Audius. Tente novamente.");});}}).start();}
+           void showTracks(ArrayList<JSONObject> tracks){showTracks(tracks,false);} void showTracks(ArrayList<JSONObject> tracks,boolean fromFavorites){if(tracks.isEmpty()){body.addView(txt("Nenhuma faixa disponível.",16,white));return;}for(int i=0;i<tracks.size();i++){final int p=i;JSONObject t=tracks.get(i);TextView v=action("♫  "+t.optString("title")+"\n"+t.optString("artist"),()->{queue=new ArrayList<>(tracks);index=p;selectedFromFavorites=fromFavorites;start(queue.get(p));});v.setGravity(Gravity.START);LinearLayout item=row();ImageView cover=new ImageView(this);cover.setScaleType(ImageView.ScaleType.CENTER_CROP);item.addView(cover,new LinearLayout.LayoutParams(d(52),d(52)));weight(item,v);body.addView(item);String img=t.optString("art");if(img.startsWith("https://")) images.execute(()->{try{URLConnection c=new URL(img).openConnection();c.setConnectTimeout(5000);c.setReadTimeout(5000);try(java.io.InputStream in=c.getInputStream()){android.graphics.Bitmap b=android.graphics.BitmapFactory.decodeStream(in);runOnUiThread(()->cover.setImageBitmap(b));}}catch(Exception ignored){}});}}
+           void start(JSONObject t){current=t;now.setText(t.optString("title"));artist.setText(t.optString("artist"));play.setText("…");seek.setProgress(0);JSONArray list=new JSONArray();for(JSONObject x:queue)list.put(x);Intent i=new Intent(this,PlaybackService.class).setAction("load").putExtra("queue",list.toString()).putExtra("index",index).putExtra("shuffle",shuffle).putExtra("fromFavorites",selectedFromFavorites);if(Build.VERSION.SDK_INT>=26)startForegroundService(i);else startService(i);}
+           void toggle(){PlaybackService s=PlaybackService.instance;if(s!=null)s.toggle();syncPlayer();} void step(int n){PlaybackService s=PlaybackService.instance;if(s!=null)s.step(n);syncPlayer();}
+           void updateMode(){if(modeButton==null)return;boolean fav=getSharedPreferences("raf_settings",0).getBoolean("favorites_only",false);modeButton.setText(fav?"♥ Somente favoritos":"♡ Geral · lista atual");modeButton.setTextColor(fav?green:white);modeButton.setContentDescription(fav?"Modo favoritos. Toque para voltar ao geral":"Modo geral. Toque para ouvir somente favoritos");}
+           void switchMode(){PlaybackService service=PlaybackService.instance;if(service!=null)service.switchMode();else{SharedPreferences p=getSharedPreferences("raf_settings",0);boolean fav=!p.getBoolean("favorites_only",false);p.edit().putBoolean("favorites_only",fav).apply();Toast.makeText(this,fav?"Somente favoritos":"Modo geral",0).show();}updateMode();}
+           void syncPlayer(){updateMode();PlaybackService s=PlaybackService.instance;if(s==null||s.current()==null)return;current=s.current();now.setText(current.optString("title"));artist.setText(s.powered?current.optString("artist"):"Rádio desligado");play.setText(s.playing()?"Ⅱ":s.loading?"…":"▶");boolean live=current.optBoolean("radio");seek.setEnabled(!live);if(!seeking)seek.setProgress(live?0:s.progress());}
+           void settings(){android.content.SharedPreferences p=getSharedPreferences("raf_settings",0);String[] labels={"Rádio flutuante", "Tamanho do rádio", "Skin do rádio 3D", "Permissão de sobreposição", "Sobre a versão 3.5"};new AlertDialog.Builder(this).setTitle("Configurações").setItems(labels,(dialog,which)->{if(which==0){boolean enabled=!p.getBoolean("bubble",true);p.edit().putBoolean("bubble",enabled).apply();if(enabled)askOverlay();Toast.makeText(this,enabled?"Rádio flutuante ativado":"Rádio flutuante desativado",0).show();}else if(which==1){String[] sizes={"Pequeno","Médio","Grande"};new AlertDialog.Builder(this).setTitle("Tamanho do rádio").setSingleChoiceItems(sizes,p.getInt("size",1),(dd,n)->{p.edit().putInt("size",n).apply();dd.dismiss();}).setNegativeButton("Cancelar",null).show();}else if(which==2){String[] modes={"Compacta 3D", "Expandida 3D", "Automático"};new AlertDialog.Builder(this).setTitle("Skin do rádio flutuante").setSingleChoiceItems(modes,p.getInt("skin",2),(dd,n)->{p.edit().putInt("skin",n).apply();dd.dismiss();}).setNegativeButton("Cancelar",null).show();}else if(which==3)askOverlay();else new AlertDialog.Builder(this).setTitle("RAF MUSIC V3.5").setMessage("Audius, Famelack e rádio flutuante. A reprodução continua enquanto o aplicativo estiver minimizado.").setPositiveButton("OK",null).show();}).show();}
+           void askOverlay(){if(!android.provider.Settings.canDrawOverlays(this)){try{startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));}catch(Exception ex){Toast.makeText(this,"Autorize exibir sobre outros apps nas configurações do Android",1).show();}}else Toast.makeText(this,"Permissão já concedida",0).show();}
+           @Override protected void onStart(){super.onStart();PlaybackService.visible=true;PlaybackService s=PlaybackService.instance;if(s!=null)s.refreshOverlay();}
+           @Override protected void onStop(){PlaybackService.visible=false;PlaybackService s=PlaybackService.instance;if(s!=null)s.refreshOverlay();super.onStop();}
+           @Override protected void onResume(){super.onResume();syncPlayer();if(!getSharedPreferences("raf_settings",0).getBoolean("asked",false)){getSharedPreferences("raf_settings",0).edit().putBoolean("asked",true).apply();if(!android.provider.Settings.canDrawOverlays(this))new AlertDialog.Builder(this).setTitle("Rádio flutuante").setMessage("Permita exibir sobre outros aplicativos para usar o mini rádio ao minimizar o RAF MUSIC.").setPositiveButton("Permitir",(a,b)->askOverlay()).setNegativeButton("Agora não",null).show();}}
+           ArrayList<JSONObject> read(String key){ArrayList<JSONObject> a=new ArrayList<>();try{JSONArray j=new JSONArray(getPreferences(0).getString(key,"[]"));for(int i=0;i<j.length();i++)a.add(j.getJSONObject(i));}catch(Exception ignored){}return a;} void saveSilent(String k){if(current==null)return;ArrayList<JSONObject> a=read(k);a.removeIf(t->t.optString("url").equals(current.optString("url")));a.add(0,current);JSONArray j=new JSONArray();for(JSONObject t:a)j.put(t);getPreferences(0).edit().putString(k,j.toString()).apply();} void save(String k){syncPlayer();if(current==null){Toast.makeText(this,"Escolha uma música primeiro",0).show();return;}saveSilent(k);Toast.makeText(this,"Faixa salva",0).show();} void saved(String k){clear();heading(k.equals("playlist")?"Minha playlist":k.equals("favoritas")?"Favoritas":"Recentes");showTracks(read(k),k.equals("favoritas"));}
+           void openLocal(){Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);i.setType("audio/*");i.addCategory(Intent.CATEGORY_OPENABLE);i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);startActivityForResult(i,1);} protected void onActivityResult(int r,int c,Intent data){super.onActivityResult(r,c,data);if(r==1&&c==RESULT_OK&&data!=null){try{Uri u=data.getData();try{getContentResolver().takePersistableUriPermission(u,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(Exception ignored){}String title="Música local";try(android.database.Cursor x=getContentResolver().query(u,null,null,null,null)){if(x!=null&&x.moveToFirst()){int n=x.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME);if(n>=0)title=x.getString(n);}}catch(Exception ignored){}JSONObject t=new JSONObject();t.put("title",title);t.put("artist","Biblioteca local");t.put("url",u.toString());queue=new ArrayList<>();queue.add(t);index=0;selectedFromFavorites=false;start(t);}catch(Exception ignored){}}} protected void onDestroy(){h.removeCallbacksAndMessages(null);images.shutdownNow();super.onDestroy();}
+           void radioMenu(){clear();heading("Rádios ao vivo · Famelack");body.addView(action("Brasil",()->radios("br")));body.addView(action("Estados Unidos",()->radios("us")));body.addView(action("Portugal",()->radios("pt")));body.addView(action("Rock brasileiro · teste rápido",()->{clear();heading("Rock brasileiro");ArrayList<JSONObject> a=new ArrayList<>();try{String[][] data={{"012 Rock News","https://9881.brasilstream.com.br/stream"},{"89 FM A Rádio Rock","https://ice.fabricahost.com.br/89aradiorockgo"},{"91 Rock","https://servidor40.brlogic.com:8044/live"}};for(String[] v:data)a.add(new JSONObject().put("title",v[0]).put("artist","Rádio ao vivo").put("url",v[1]).put("radio",true));}catch(Exception ignored){}showTracks(a);}));}
+           void radios(String country){clear();heading("Rádios · "+country.toUpperCase(Locale.ROOT));TextView status=txt("Carregando emissoras…",16,white);body.addView(status);int token=request;new Thread(()->{try{String url="https://raw.githubusercontent.com/famelack/famelack-data/main/radio/countries/"+country+".json";HttpURLConnection c=(HttpURLConnection)new URL(url).openConnection();c.setConnectTimeout(12000);c.setReadTimeout(15000);String raw;try(Scanner sc=new Scanner(c.getInputStream(),"UTF-8")){raw=sc.useDelimiter("\\A").hasNext()?sc.next():"";}finally{c.disconnect();}JSONArray arr=new JSONArray(raw);ArrayList<JSONObject> found=new ArrayList<>();for(int i=0;i<arr.length();i++){JSONObject t=arr.optJSONObject(i);if(t==null||t.optBoolean("isGeoBlocked"))continue;JSONObject src=t.optJSONObject("sources");JSONArray streams=src==null?null:src.optJSONArray("streams");if(streams==null)continue;for(int j=0;j<streams.length();j++){String u=streams.optString(j);if(!u.startsWith("https://"))continue;found.add(new JSONObject().put("title",t.optString("name")).put("artist","Rádio ao vivo").put("url",u).put("radio",true));break;}}runOnUiThread(()->{if(token!=request)return;body.removeView(status);EditText filter=new EditText(this);filter.setSingleLine(true);filter.setHint("Filtrar emissoras");filter.setTextColor(white);filter.setHintTextColor(0xffaaaaaa);body.addView(filter);Runnable render=()->{while(body.getChildCount()>2)body.removeViewAt(2);ArrayList<JSONObject> matches=new ArrayList<>();String q=filter.getText().toString().toLowerCase(Locale.ROOT);for(JSONObject t:found)if(t.optString("title").toLowerCase(Locale.ROOT).contains(q)){matches.add(t);if(matches.size()>=120)break;}showTracks(matches);};filter.addTextChangedListener(new android.text.TextWatcher(){public void beforeTextChanged(CharSequence s,int st,int c,int a){}public void onTextChanged(CharSequence s,int st,int before,int count){render.run();}public void afterTextChanged(android.text.Editable e){}});render.run();});}catch(Exception e){runOnUiThread(()->{if(token==request){status.setText("Não foi possível carregar o catálogo de rádios.");body.addView(action("Tentar novamente",()->radios(country)));}});}}).start();}
+          }
+          JAVA
+          cat > app/src/main/java/br/com/raf/music/PlaybackService.java <<'JAVA'
+          package br.com.raf.music;
+          import android.app.*;
+          import android.content.*;
+          import android.graphics.*;
+          import android.media.*;
+          import android.media.session.*;
+          import android.net.Uri;
+          import android.os.*;
+          import android.provider.Settings;
+          import android.view.*;
+          import android.widget.Toast;
+          import android.content.res.Configuration;
+          import org.json.*;
+          import java.util.*;
+
+          public class PlaybackService extends Service {
+           public static PlaybackService instance;
+           public static boolean visible=true;
+           public boolean shuffle=false, loading=false;
+           private boolean ready=false, hidden=false;
+           boolean powered=true;
+           private MediaPlayer player;
+           private final ArrayList<JSONObject> queue=new ArrayList<>();
+           private int index=-1;
+           private JSONObject overrideTrack;
+           private WindowManager wm;
+           private WindowManager.LayoutParams lp;
+           private RadioView radio;
+           private MediaSession session;
+           private final Handler handler=new Handler(Looper.getMainLooper());
+           private static final String CHANNEL="raf_playback";
+           private final Runnable animation=new Runnable(){public void run(){if(radio!=null){radio.autoCollapse();radio.invalidate();}handler.postDelayed(this,120);}};
+           public IBinder onBind(Intent i){return null;}
+           public void onCreate(){super.onCreate();instance=this;wm=(WindowManager)getSystemService(WINDOW_SERVICE);if(Build.VERSION.SDK_INT>=26){NotificationChannel ch=new NotificationChannel(CHANNEL,"RAF MUSIC · Reprodução",NotificationManager.IMPORTANCE_LOW);ch.setSound(null,null);getSystemService(NotificationManager.class).createNotificationChannel(ch);}session=new MediaSession(this,"RAF MUSIC");session.setCallback(new MediaSession.Callback(){public void onPlay(){if(!playing())toggle();}public void onPause(){if(playing())toggle();}public void onSkipToNext(){step(1);}public void onSkipToPrevious(){step(-1);}public void onStop(){stopSelf();}public void onSeekTo(long pos){if(ready&&player!=null&&current()!=null&&!current().optBoolean("radio"))try{player.seekTo((int)pos);}catch(Exception ignored){}}});session.setActive(true);handler.post(animation);}
+           public int onStartCommand(Intent i,int flags,int id){if(i==null){stopSelf();return START_NOT_STICKY;}String a=i.getAction();if("load".equals(a)){try{JSONArray ar=new JSONArray(i.getStringExtra("queue"));ArrayList<JSONObject> incoming=new ArrayList<>();for(int n=0;n<ar.length();n++)incoming.add(ar.getJSONObject(n));int selected=i.getIntExtra("index",0);if(selected<0||selected>=incoming.size())throw new IllegalArgumentException("Lista vazia");if(i.getBooleanExtra("fromFavorites",false)){overrideTrack=incoming.get(selected);getSharedPreferences("raf_settings",0).edit().putBoolean("favorites_only",true).apply();}else{queue.clear();queue.addAll(incoming);index=selected;overrideTrack=null;}shuffle=i.getBooleanExtra("shuffle",false);hidden=false;powered=true;}catch(Exception e){stopSelf();return START_NOT_STICKY;}startForeground(32,notification());startTrack();}else if("toggle".equals(a))toggle();else if("next".equals(a))step(1);else if("prev".equals(a))step(-1);else if("stop".equals(a))stopSelf();return START_NOT_STICKY;}
+           JSONObject current(){return overrideTrack!=null?overrideTrack:index>=0&&index<queue.size()?queue.get(index):null;}
+           boolean favoritesOnly(){return getSharedPreferences("raf_settings",0).getBoolean("favorites_only",false);}
+           ArrayList<JSONObject> favorites(){ArrayList<JSONObject> list=new ArrayList<>();try{JSONArray a=new JSONArray(getSharedPreferences("MainActivity",0).getString("favoritas","[]"));HashSet<String> seen=new HashSet<>();for(int n=0;n<a.length();n++){JSONObject t=a.optJSONObject(n);if(t!=null&&!t.optString("url").isEmpty()&&seen.add(t.optString("url")))list.add(t);}}catch(Exception ignored){}return list;}
+           int locate(ArrayList<JSONObject> list,JSONObject t){if(t==null)return -1;String url=t.optString("url");for(int n=0;n<list.size();n++)if(url.equals(list.get(n).optString("url")))return n;return -1;}
+           void switchMode(){boolean fav=!favoritesOnly();getSharedPreferences("raf_settings",0).edit().putBoolean("favorites_only",fav).apply();Toast.makeText(this,fav?(favorites().isEmpty()?"Nenhum favorito salvo. Use o coração no aplicativo.":"Somente favoritos"):"Modo geral · última lista",Toast.LENGTH_SHORT).show();refresh();}
+           boolean playing(){try{return ready&&player!=null&&player.isPlaying();}catch(Exception e){return false;}}
+           int progress(){try{int duration=player.getDuration();return ready&&duration>0?(int)(1000L*player.getCurrentPosition()/duration):0;}catch(Exception e){return 0;}}
+           void seek(int p){if(ready&&player!=null&&current()!=null&&!current().optBoolean("radio"))try{player.seekTo((int)(player.getDuration()*p/1000L));}catch(Exception ignored){}}
+           void startTrack(){powered=true;JSONObject t=current();if(t==null){stopSelf();return;}release();loading=true;refresh();try{MediaPlayer m=new MediaPlayer();player=m;m.setWakeMode(this,PowerManager.PARTIAL_WAKE_LOCK);m.setAudioAttributes(new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build());m.setDataSource(this,Uri.parse(t.optString("url")));m.setOnPreparedListener(p->{if(p!=player)return;loading=false;ready=true;p.start();saveRecent();refresh();});m.setOnCompletionListener(p->{if(p==player){navigate(1,true);}});m.setOnErrorListener((p,w,e)->{if(p==player){release();refresh();Toast.makeText(this,"Áudio indisponível",Toast.LENGTH_SHORT).show();}return true;});m.prepareAsync();}catch(Exception e){release();refresh();Toast.makeText(this,"Não foi possível abrir o áudio",0).show();}}
+           void release(){ready=false;loading=false;if(player!=null){try{player.release();}catch(Exception ignored){}player=null;}}
+           void power(){if(powered){powered=false;release();refresh();}else if(current()!=null){startTrack();}}
+           void toggle(){if(!powered){if(current()!=null)startTrack();return;}if(loading)return;if(!ready){if(current()!=null)startTrack();return;}try{if(playing())player.pause();else player.start();}catch(Exception e){startTrack();}refresh();}
+           void step(int delta){navigate(delta,false);}
+           void navigate(int delta,boolean automatic){boolean fav=favoritesOnly();ArrayList<JSONObject> list=fav?favorites():queue;if(list.isEmpty()){if(!automatic)Toast.makeText(this,fav?"Nenhum favorito salvo":"Abra uma lista geral no aplicativo",Toast.LENGTH_SHORT).show();refresh();return;}int anchor=locate(list,current());if(!fav&&anchor<0&&index>=0&&index<list.size())anchor=index;int next=QueueNavigation.choose(list.size(),anchor,delta,shuffle,fav,automatic,new Random());if(next<0){refresh();return;}if(fav){overrideTrack=list.get(next);}else{index=next;overrideTrack=null;}if(powered)startTrack();else refresh();}
+           void saveRecent(){try{SharedPreferences p=getSharedPreferences("MainActivity",0);JSONArray old=new JSONArray(p.getString("recentes","[]"));JSONArray a=new JSONArray();a.put(current());for(int n=0;n<old.length()&&a.length()<100;n++){JSONObject t=old.optJSONObject(n);if(t!=null&&!t.optString("url").equals(current().optString("url")))a.put(t);}p.edit().putString("recentes",a.toString()).apply();}catch(Exception ignored){}}
+           PendingIntent command(String a,int code){return PendingIntent.getService(this,code,new Intent(this,PlaybackService.class).setAction(a),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE);}
+           Intent openIntent(){return new Intent(this,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_SINGLE_TOP|Intent.FLAG_ACTIVITY_CLEAR_TOP);}
+           Notification notification(){JSONObject t=current();Notification.Builder b=Build.VERSION.SDK_INT>=26?new Notification.Builder(this,CHANNEL):new Notification.Builder(this);return b.setSmallIcon(android.R.drawable.ic_media_play).setContentTitle(t==null?"RAF MUSIC":t.optString("title")).setContentText(t==null?"Reprodução":t.optString("artist")+(favoritesOnly()?" · Favoritos":" · Geral")).setContentIntent(PendingIntent.getActivity(this,0,openIntent(),PendingIntent.FLAG_UPDATE_CURRENT|PendingIntent.FLAG_IMMUTABLE)).setOngoing(true).setVisibility(Notification.VISIBILITY_PUBLIC).setOnlyAlertOnce(true).addAction(android.R.drawable.ic_media_previous,"Anterior",command("prev",1)).addAction(playing()?android.R.drawable.ic_media_pause:android.R.drawable.ic_media_play,playing()?"Pausar":"Reproduzir",command("toggle",2)).addAction(android.R.drawable.ic_media_next,"Próxima",command("next",3)).addAction(android.R.drawable.ic_menu_close_clear_cancel,"Encerrar",command("stop",4)).setStyle(new Notification.MediaStyle().setMediaSession(session.getSessionToken()).setShowActionsInCompactView(0,1,2)).build();}
+           void refresh(){if(session!=null){JSONObject t=current();if(t!=null)session.setMetadata(new MediaMetadata.Builder().putString(MediaMetadata.METADATA_KEY_TITLE,t.optString("title")).putString(MediaMetadata.METADATA_KEY_ARTIST,t.optString("artist")).build());long pos=0;try{if(ready)pos=player.getCurrentPosition();}catch(Exception ignored){}session.setPlaybackState(new PlaybackState.Builder().setActions(PlaybackState.ACTION_PLAY|PlaybackState.ACTION_PAUSE|PlaybackState.ACTION_PLAY_PAUSE|PlaybackState.ACTION_SKIP_TO_NEXT|PlaybackState.ACTION_SKIP_TO_PREVIOUS|PlaybackState.ACTION_STOP|PlaybackState.ACTION_SEEK_TO).setState(!powered?PlaybackState.STATE_STOPPED:loading?PlaybackState.STATE_BUFFERING:playing()?PlaybackState.STATE_PLAYING:PlaybackState.STATE_PAUSED,pos,playing()?1:0).build());}getSystemService(NotificationManager.class).notify(32,notification());refreshOverlay();}
+           int dp(float v){return Math.round(v*getResources().getDisplayMetrics().density);}
+           void refreshOverlay(){if(visible){hidden=false;removeOverlay();return;}if(hidden||current()==null||!getSharedPreferences("raf_settings",0).getBoolean("bubble",true)||!Settings.canDrawOverlays(this)){removeOverlay();return;}if(radio!=null){radio.invalidate();return;}try{radio=new RadioView();lp=new WindowManager.LayoutParams(dp(radio.width()),dp(radio.height()),Build.VERSION.SDK_INT>=26?WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY:WindowManager.LayoutParams.TYPE_PHONE,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,PixelFormat.TRANSLUCENT);lp.gravity=Gravity.TOP|Gravity.LEFT;SharedPreferences prefs=getSharedPreferences("raf_settings",0);lp.x=prefs.getInt("x",getResources().getDisplayMetrics().widthPixels-lp.width-dp(8));lp.y=prefs.getInt("y",getResources().getDisplayMetrics().heightPixels/2);clamp();wm.addView(radio,lp);}catch(Exception e){radio=null;lp=null;}}
+           void clamp(){if(lp==null)return;android.util.DisplayMetrics dm=new android.util.DisplayMetrics();wm.getDefaultDisplay().getRealMetrics(dm);lp.x=Math.max(0,Math.min(lp.x,dm.widthPixels-lp.width));lp.y=Math.max(0,Math.min(lp.y,dm.heightPixels-lp.height-dp(32)));}
+           void removeOverlay(){if(radio!=null){try{wm.removeView(radio);}catch(Exception ignored){}radio=null;lp=null;}}
+           void resize(){if(radio==null||lp==null)return;lp.width=dp(radio.width());lp.height=dp(radio.height());clamp();try{wm.updateViewLayout(radio,lp);}catch(Exception ignored){}radio.invalidate();}
+           @Override public void onConfigurationChanged(Configuration c){super.onConfigurationChanged(c);if(radio!=null)resize();}
+           @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);removeOverlay();release();if(session!=null){session.setActive(false);session.release();}stopForeground(true);instance=null;super.onDestroy();}
+           class RadioView extends View {
+            Paint p=new Paint(Paint.ANTI_ALIAS_FLAG); boolean expanded,moved=false,pressed=false; float sx,sy; int ox,oy; long down,lastTouch=SystemClock.uptimeMillis();
+            int size=getSharedPreferences("raf_settings",0).getInt("size",1), mode=getSharedPreferences("raf_settings",0).getInt("skin",2);
+            float scale=size==0?.83f:size==2?1.12f:1f;
+            RadioView(){super(PlaybackService.this);expanded=mode==1;setContentDescription("Rádio RAF MUSIC. Liga e desliga, reproduzir ou pausar, coração para alternar favoritos e geral. Toque no título para alternar a visualização.");}
+            float bw(){return expanded?264f:132f;} float bh(){return expanded?166f:108f;}
+            float width(){return bw()*scale;} float height(){return bh()*scale;}
+            void autoCollapse(){if(mode==2&&expanded&&!pressed&&SystemClock.uptimeMillis()-lastTouch>12000){expanded=false;resize();}}
+            void color(int c){p.setShader(null);p.setColor(c);p.setStyle(Paint.Style.FILL);}
+            void gradient(float y1,float y2,int... colors){color(Color.WHITE);p.setShader(new LinearGradient(0,y1,0,y2,colors,null,Shader.TileMode.CLAMP));}
+            void text(Canvas c,String s,float x,float y,float n,int col){color(col);p.setTextSize(n);p.setTypeface(Typeface.create("sans-serif",Typeface.BOLD));p.setTextAlign(Paint.Align.CENTER);c.drawText(s,x,y,p);}
+            void line(Canvas c,float a,float b,float d,float e,int col,float w){color(col);p.setStrokeWidth(w);p.setStrokeCap(Paint.Cap.ROUND);c.drawLine(a,b,d,e,p);}
+            void rr(Canvas c,RectF r,float rad){c.drawRoundRect(r,rad,rad,p);}
+            void rim(Canvas c,RectF r,float rad,int col,float w){color(col);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(w);rr(c,r,rad);p.setStyle(Paint.Style.FILL);}
+            int neon(){return !powered?0xff596661:playing()?Color.rgb(42,(int)(210+40*(1+Math.sin(SystemClock.uptimeMillis()/340.0))/2),95):0xff45bf84;}
+            void knob(Canvas c,float x,float y,float r,String kind){
+              int g=neon();color(0x85000000);c.drawCircle(x,y+2,r+1,p);
+              gradient(y-r,y+r,0xffeff5ee,0xff555d59,0xff151b19,0xff9ca6a0);c.drawCircle(x,y,r,p);
+              color(g);c.drawCircle(x,y,r-2,p);
+              gradient(y-r,y+r,0xff4e5c57,0xff15201d,0xff07110d,0xff263f31);c.drawCircle(x,y,r-3.5f,p);
+              color(0x50ffffff);c.drawArc(new RectF(x-r+5,y-r+5,x+r-5,y+r-5),210,100,false,p);
+              int ink=kind.equals("power")?g:!powered?0xff919c96:0xfff3fff8;
+              if(kind.equals("power")){color(ink);p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(2.3f);p.setStrokeCap(Paint.Cap.ROUND);c.drawArc(new RectF(x-6,y-6,x+6,y+6),-53,286,false,p);p.setStyle(Paint.Style.FILL);line(c,x,y-9,x,y-1,ink,2.5f);}
+              else if(kind.equals("play")&&loading){text(c,"…",x,y+4,14,ink);}
+              else if(kind.equals("play")&&playing()){line(c,x-3,y-6,x-3,y+6,ink,3);line(c,x+3,y-6,x+3,y+6,ink,3);}
+              else{color(ink);Path a=new Path();boolean prev=kind.equals("prev");float dir=prev?-1:1;a.moveTo(x-4*dir,y-6);a.lineTo(x+5*dir,y);a.lineTo(x-4*dir,y+6);a.close();c.drawPath(a,p);if(!kind.equals("play"))line(c,x+7*dir,y-6,x+7*dir,y+6,ink,2);}
+            }
+            void favoriteHeart(Canvas c,float x,float y,float size){boolean fav=favoritesOnly();int ink=fav?0xff39e58c:0xffd8e4dc;Path h=new Path();h.moveTo(x,y+size*.75f);h.cubicTo(x-size*1.3f,y-size*.25f,x-size*.82f,y-size*1.12f,x,y-size*.45f);h.cubicTo(x+size*.82f,y-size*1.12f,x+size*1.3f,y-size*.25f,x,y+size*.75f);h.close();color(ink);if(!fav){p.setStyle(Paint.Style.STROKE);p.setStrokeWidth(1.65f);}c.drawPath(h,p);p.setStyle(Paint.Style.FILL);}
+            void grille(Canvas c,float x,float y,int cols,int rows){for(int i=0;i<rows;i++)for(int j=0;j<cols;j++){float px=x+j*4.5f,py=y+i*4.5f;color(0xff48544d);c.drawCircle(px,py+.6f,1.5f,p);color(0xff050a08);c.drawCircle(px,py,1.4f,p);}}
+            void meter(Canvas c,float x,float y,int count){for(int i=0;i<count;i++){float h=powered&&playing()?3+8*(float)Math.abs(Math.sin(i*.88+SystemClock.uptimeMillis()/170.0)):2;line(c,x+i*3,y,x+i*3,y-h,neon(),1.5f);}}
+            @Override protected void onDraw(Canvas c){super.onDraw(c);c.save();float f=getWidth()/bw();c.scale(f,f);float w=bw(),h=bh(),cx=w/2;int g=neon();
+              line(c,w-36,25,w-13,6,0xff6e7973,4);line(c,w-37,24,w-14,5,0xffd5e3da,1.4f);color(g);c.drawCircle(w-12,5,4,p);
+              float radius=expanded?24:39;RectF outer=new RectF(3,17,w-3,h-5);color(0x99000000);rr(c,new RectF(4,20,w-1,h-1),radius);
+              gradient(17,h-5,0xffe1ebe4,0xff52615a,0xff101612,0xff6c7a72,0xff0a100d);rr(c,outer,radius);
+              RectF edge=new RectF(6,20,w-6,h-8);gradient(20,h-8,0xff4d5c54,0xff141c18,0xff050906,0xff192c20);rr(c,edge,radius-3);rim(c,edge,radius-3,g,1.5f);
+              RectF face=new RectF(9,23,w-9,h-11);gradient(23,h-11,0xff414a46,0xff17201c,0xff070e0b,0xff101f16);rr(c,face,radius-6);
+              c.save();Path clip=new Path();clip.addRoundRect(face,radius-6,radius-6,Path.Direction.CW);c.clipPath(clip);gradient(23,53,0x50ffffff,0x00ffffff);c.drawRect(9,23,w-9,53,p);c.restore();
+              if(!expanded){text(c,"♫ RAF MUSIC",cx,39,10,0xffeffff4);grille(c,15,47,3,7);grille(c,w-24,47,3,7);meter(c,cx-28,52,4);meter(c,cx+19,52,4);favoriteHeart(c,cx,52,8);knob(c,45,76,15,"power");knob(c,87,76,17,"play");}
+              else{text(c,"♫ RAF MUSIC",cx,39,16,g);meter(c,19,43,12);meter(c,w-52,43,12);String title=current()==null?"":current().optString("title");if(title.length()>30)title=title.substring(0,29)+"…";text(c,title,cx,57,12,0xffeffff4);String subtitle=!powered?"Desligado":current()==null?"":current().optString("artist");if(subtitle.length()>31)subtitle=subtitle.substring(0,30)+"…";text(c,subtitle,cx,70,9,0xffa8b6af);favoriteHeart(c,244,65,8);knob(c,37,100,19,"power");knob(c,100,100,18,"prev");knob(c,159,100,22,"play");knob(c,224,100,18,"next");text(c,"Liga/Desliga",37,128,8,0xffdce8df);line(c,68,80,68,123,0xff375548,1);RectF bar=new RectF(12,133,w-12,155);gradient(133,155,0xff3d4a43,0xff13201a,0xff080e0b);rr(c,bar,10);rim(c,bar,10,0xff52685b,.7f);text(c,"Abrir",45,147,11,0xffeeeeee);text(c,"Recolher",132,147,11,0xffeeeeee);text(c,"Ocultar",220,147,11,0xffeeeeee);}
+              c.restore();}
+            boolean hit(float x,float y,float a,float b,float r){return Math.hypot(x-a,y-b)<=r;}
+            @Override public boolean onTouchEvent(MotionEvent e){if(lp==null)return false;switch(e.getActionMasked()){
+            case MotionEvent.ACTION_DOWN:sx=e.getRawX();sy=e.getRawY();ox=lp.x;oy=lp.y;moved=false;pressed=true;down=lastTouch=SystemClock.uptimeMillis();return true;
+            case MotionEvent.ACTION_MOVE:if(Math.abs(e.getRawX()-sx)>dp(5)||Math.abs(e.getRawY()-sy)>dp(5))moved=true;if(moved){lastTouch=SystemClock.uptimeMillis();lp.x=ox+(int)(e.getRawX()-sx);lp.y=oy+(int)(e.getRawY()-sy);clamp();try{wm.updateViewLayout(this,lp);}catch(Exception ignored){}}return true;
+            case MotionEvent.ACTION_UP:pressed=false;lastTouch=SystemClock.uptimeMillis();if(moved){moved=false;getSharedPreferences("raf_settings",0).edit().putInt("x",lp.x).putInt("y",lp.y).apply();return true;}float f=getWidth()/bw(),x=e.getX()/f,y=e.getY()/f;
+            if(!expanded){if(hit(x,y,66,51,14))switchMode();else if(hit(x,y,45,76,19))power();else if(hit(x,y,87,76,21))toggle();else{expanded=true;resize();}}
+            else if(hit(x,y,244,65,15)){switchMode();}
+            else if(y>=130){if(x<88){try{startActivity(openIntent());}catch(Exception ignored){}}else if(x<176){expanded=false;resize();}else{hidden=true;removeOverlay();}}
+            else if(y>=77){if(hit(x,y,37,100,25))power();else if(hit(x,y,100,100,24))step(-1);else if(hit(x,y,159,100,26))toggle();else if(hit(x,y,224,100,24))step(1);}
+            else {expanded=false;resize();}performClick();return true;
+            case MotionEvent.ACTION_CANCEL:pressed=false;moved=false;return true;default:return true;}}
+            @Override public boolean performClick(){super.performClick();return true;}
+           }
+          }
+          JAVA
+          cat > app/src/main/java/br/com/raf/music/QueueNavigation.java <<'JAVA'
+          package br.com.raf.music;
+          import java.util.Random;
+          final class QueueNavigation {
+           static int choose(int count,int anchor,int delta,boolean shuffle,boolean wrap,boolean automatic,Random random){
+            if(count<=0)return -1;
+            if(anchor<0||anchor>=count)return delta<0?count-1:0;
+            if(automatic&&count==1)return -1;
+            if(shuffle&&delta>0&&count>1)return (anchor+1+random.nextInt(count-1))%count;
+            int next=anchor+(delta<0?-1:1);
+            if(wrap)return (next+count)%count;
+            return next>=0&&next<count?next:-1;
+           }
+          }
+          JAVA
+      - name: Compilar com assinatura fixa
+        env:
+          RAF_SIGNING: ${{ secrets.RAF_MUSIC_SIGNING_KEY }}
+        run: |
+          if [ -z "$RAF_SIGNING" ]; then
+            echo '::error::Cadastre o segredo RAF_MUSIC_SIGNING_KEY nas configurações do repositório antes de compilar.'
+            exit 1
+          fi
+          export RAF_KEYSTORE_PASSWORD="$(printf '%s\n' "$RAF_SIGNING" | head -n 1 | tr -d '\r')"
+          echo "::add-mask::$RAF_KEYSTORE_PASSWORD"
+          export RAF_KEYSTORE_PATH="$RUNNER_TEMP/raf-music-signing.p12"
+          umask 077
+          printf '%s\n' "$RAF_SIGNING" | tail -n +2 | tr -d '\r\n ' | base64 -d > "$RAF_KEYSTORE_PATH"
+          unset RAF_SIGNING
+          trap 'rm -f "$RAF_KEYSTORE_PATH"' EXIT
+          keytool -list -storetype PKCS12 -keystore "$RAF_KEYSTORE_PATH" -storepass:env RAF_KEYSTORE_PASSWORD -alias rafmusic >/dev/null
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_HOME="$SDK_ROOT" ANDROID_SDK_ROOT="$SDK_ROOT"
+          if [ ! -f "$SDK_ROOT/platforms/android-35/android.jar" ] || [ ! -x "$SDK_ROOT/build-tools/35.0.0/aapt2" ]; then
+            SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -path '*/bin/sdkmanager' -type f | sort -V | tail -n 1)
+            test -n "$SDKMANAGER"
+            (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" --install 'platforms;android-35' 'build-tools;35.0.0'
+          fi
+          printf 'sdk.dir=%s\n' "$SDK_ROOT" > local.properties
+          gradle :app:assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk RAF-MUSIC-V3.5.apk
+          "$SDK_ROOT/build-tools/35.0.0/apksigner" verify --print-certs RAF-MUSIC-V3.5.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RAF-MUSIC-V3.5
+          path: RAF-MUSIC-V3.5.apk
